@@ -21,7 +21,7 @@ __global__ void reduce(const float* A, float* reductions, int C) {
 	int B = blockDim.x; 			//numer of threads per block
 
 	//The index of the array corresponds to the start of a thread block
-	int start_of_the_block = blockid*B*C;	
+	int start_of_the_block = blockid*B*C;
 	
 	reductions[blockid*B + tid] = 0.0f;
 	for (int i=start_of_the_block + tid*C; i<start_of_the_block+(tid+1)*C; i++) {
