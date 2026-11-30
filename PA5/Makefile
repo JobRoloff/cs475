@@ -5,7 +5,7 @@
 ###
 
 OPTIONS   :=  -O3 --ptxas-options -v --gpu-architecture=sm_89
-EXECS :=  matmult00 vecMax00 vecMax01 vecMax02
+EXECS :=  matmult00 matmult01 vecMax00 vecMax01 vecMax02
 all:$(EXECS)
 
 clean:
@@ -19,6 +19,12 @@ matmultKernel00.o : matmultKernel00.cu matmultKernel.h
 
 matmult00 : matmult.cu  matmultKernel.h matmultKernel00.o timer.o
 	nvcc $< matmultKernel00.o -o $@ $(LIB) timer.o $(OPTIONS)
+
+matmultKernel01.o : matmultKernel01.cu matmultKernel.h 
+	nvcc $< -c -o $@ $(OPTIONS)
+
+matmult01 : matmult.cu  matmultKernel.h matmultKernel01.o timer.o
+	nvcc $< matmultKernel01.o -o $@ $(LIB) timer.o $(OPTIONS)
 
 vecMaxKernel00.o : vecMaxKernel00.cu vecMaxKernel.h
 	nvcc $< -c -o $@ $(OPTIONS)
