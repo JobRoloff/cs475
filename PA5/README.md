@@ -67,3 +67,24 @@ Result: 1280000000.000000
  Compute time: 0.015678
  Time to  copy output and generate final answer: 0.000154
 ```
+
+
+Matrix multiply
+
+```bash
+blowfish:~/cs475/PA5$ ./matmult01 200
+Data dimensions: 6400x6400 
+Grid Dimensions: 200x200 
+Block Dimensions: 16x16 
+Footprint Dimensions: 32x32 
+Time: 0.114876 (sec), nFlops: 524288000000, GFlopsS: 4563.945946
+
+blowfish:~/cs475/PA5$ ./matmult00 200
+Data dimensions: 3200x3200 
+Grid Dimensions: 200x200 
+Block Dimensions: 16x16 
+Footprint Dimensions: 16x16 
+Time: 0.030325 (sec), nFlops: 65536000000, GFlopsS: 2161.125754
+```
+
+the custom kernel does more than 2x the number of floating point operations per second compared to the provided kernel by 

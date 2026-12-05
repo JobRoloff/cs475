@@ -1,63 +1,93 @@
 #include "matmultKernel.h"
 
-// defines a gpu kernel to perform matrix multiplication of A x B = C.
-__global__ void MatMulKernel(Matrix A, Matrix B, Matrix C){
+#ifndef FOOTPRINT_SIZE
+#define FOOTPRINT_SIZE BLOCK_SIZE
+#endif
 
-  // matrix blocks
-  float *Asub, *Bsub, *Csub;
+// Defines a GPU kernel to perform matrix multiplication of A x B = C
+// where each thread block computes a FOOTPRINT_SIZE x FOOTPRINT_SIZE tile of C,
+// and each thread computes (FOOTPRINT_SIZE / BLOCK_SIZE)^2 elements of C.
+__global__ void MatMulKernel(Matrix A, Matrix B, Matrix C) {
+  const int ratio = FOOTPRINT_SIZE / BLOCK_SIZE;
 
-  // put these into registers speeds access
-  int thread_row = threadIdx.y;
-  int thread_col = threadIdx.x;
-  int block_row = blockIdx.y;
-  int block_col = blockIdx.x;
+  const int thread_row = threadIdx.y;
+  const int thread_col = threadIdx.x;
+  const int block_row = blockIdx.y;
+  const int block_col = blockIdx.x;
 
-  // each THREAD BLOCK computes one sub matrix Csub of C
-  // each THREAD creates its own matrix descriptor Csub
-  Csub = &C.elements[C.stride * BLOCK_SIZE * block_row + BLOCK_SIZE * block_col];
+  // Top-left of this thread block's FOOTPRINT_SIZE x FOOTPRINT_SIZE tile in C
+  float *Csub = &C.elements[C.stride * FOOTPRINT_SIZE * block_row + FOOTPRINT_SIZE * block_col];
 
-  // each thread computes one element of Csub in its copy of Cvalue
-  float Cvalue = 0;
+  // Register accumulators for each element this thread computes in Csub
+  // For FOOTPRINT_SIZE = 2 * BLOCK_SIZE, ratio = 2 -> 2x2 = 4 floats per thread
+  float c_val[FOOTPRINT_SIZE / BLOCK_SIZE][FOOTPRINT_SIZE / BLOCK_SIZE];
+  #pragma unroll
+  for (int i = 0; i < ratio; ++i) {
+    #pragma unroll
+    for (int j = 0; j < ratio; ++j) {
+      c_val[i][j] = 0.0f;
+    }
+  }
 
-  // 1) loop over sub matrices in block_row of A and block_col of B required to compute Csub
-  // 2) block multiply each pair of sub matrices
-  // 3) accumulate results
-  for (int m = 0;  m < (A.width / BLOCK_SIZE); ++m){
-    // get Asub and Bsub descriptors
-    Asub = &A.elements[A.stride * BLOCK_SIZE * block_row + BLOCK_SIZE * m];
-    Bsub = &B.elements[B.stride * BLOCK_SIZE * m + BLOCK_SIZE * block_col];
+  // Shared memory tiles covering the full footprint along A's rows and B's cols
+  // across a BLOCK_SIZE inner dimension per iteration m.
+  __shared__ float shared_A[FOOTPRINT_SIZE][BLOCK_SIZE];
+  __shared__ float shared_B[BLOCK_SIZE][FOOTPRINT_SIZE];
 
-    // copy elems of ASub and Bsub into shared memory
-    // each thread loads ONE elem of ASub and ONE elem of Bsub
-    // Notice: it does not need to be the element it requires to
-    //         compute its Cvalue, as long as all elements are 
-    //         collaboratively read. 
+  const int num_steps = A.width / BLOCK_SIZE;
 
-    // NOTICE: every thread declares shared_A and shared_B in shared memory
-    //         even though a thread block has only one shared_A and one shared_B
-    __shared__ float shared_A[BLOCK_SIZE][BLOCK_SIZE];
-    __shared__ float shared_B[BLOCK_SIZE][BLOCK_SIZE];
+  for (int m = 0; m < num_steps; ++m) {
+    // A slice: FOOTPRINT_SIZE rows x BLOCK_SIZE cols starting at (FOOTPRINT_SIZE * block_row, BLOCK_SIZE * m)
+    // B slice: BLOCK_SIZE rows x FOOTPRINT_SIZE cols starting at (BLOCK_SIZE * m, FOOTPRINT_SIZE * block_col)
+    float *Asub = &A.elements[A.stride * FOOTPRINT_SIZE * block_row + BLOCK_SIZE * m];
+    float *Bsub = &B.elements[B.stride * BLOCK_SIZE * m + FOOTPRINT_SIZE * block_col];
 
-    // each thread copies just one element of shared_A and one element of shared_B
-    shared_A[thread_row][thread_col] = Asub[thread_row * A.stride + thread_col];
-    shared_B[thread_row][thread_col] = Bsub[thread_row * B.stride + thread_col];
+    // Each thread loads `ratio` rows of shared_A (1 column each)
+    #pragma unroll
+    for (int i = 0; i < ratio; ++i) {
+      int r = thread_row + i * BLOCK_SIZE;
+      shared_A[r][thread_col] = Asub[r * A.stride + thread_col];
+    }
 
-    // synchronize to ensure all elements are read
+    // Each thread loads `ratio` columns of shared_B (1 row each)
+    #pragma unroll
+    for (int j = 0; j < ratio; ++j) {
+      int c = thread_col + j * BLOCK_SIZE;
+      shared_B[thread_row][c] = Bsub[thread_row * B.stride + c];
+    }
+
     __syncthreads();
 
-    // do an inner product of one row of shared_A and one col of shared_B
-    // to compute one Cvalue by accumulation
-#pragma unroll
-    for(int e=0; e<BLOCK_SIZE; ++e)
-       Cvalue += shared_A[thread_row][e] * shared_B[e][thread_col];
+    // Accumulate partial products across shared memory
+    #pragma unroll
+    for (int e = 0; e < BLOCK_SIZE; ++e) {
+      float b_reg[FOOTPRINT_SIZE / BLOCK_SIZE];
+      #pragma unroll
+      for (int j = 0; j < ratio; ++j) {
+        b_reg[j] = shared_B[e][thread_col + j * BLOCK_SIZE];
+      }
 
-    // synchronize to ensure all Cvalues have been incremented
-    // before reading in the next shared_A AND shared_B BLOCKS
+      #pragma unroll
+      for (int i = 0; i < ratio; ++i) {
+        float a_elem = shared_A[thread_row + i * BLOCK_SIZE][e];
+        #pragma unroll
+        for (int j = 0; j < ratio; ++j) {
+          c_val[i][j] += a_elem * b_reg[j];
+        }
+      }
+    }
+
     __syncthreads();
   }
 
-  // write Csub to GLOBAL memory.
-  // each thread writes its own cell value.
-  Csub[thread_row * C.stride + thread_col] = Cvalue;
+  // Write computed sub-tile elements back to global memory
+  #pragma unroll
+  for (int i = 0; i < ratio; ++i) {
+    int r = thread_row + i * BLOCK_SIZE;
+    #pragma unroll
+    for (int j = 0; j < ratio; ++j) {
+      int c = thread_col + j * BLOCK_SIZE;
+      Csub[r * C.stride + c] = c_val[i][j];
+    }
+  }
 }
-
