@@ -1,0 +1,188 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>CS 475: Lab 7 Getting Started with MPI</title>
+<style>
+pre { background: #f2f2f2; padding: 10px; overflow-x: auto; }
+table { border-collapse: collapse; }
+th, td { border: 1px solid #ccc; padding: 5px 9px; text-align: left; vertical-align: top; }
+</style>
+</head>
+<body>
+
+<h1>Lab 7: Getting Started with MPI</h1>
+
+<p>This lab introduces you to MPI. Until now your parallel code used threads that share memory. An MPI program is a set of separate <strong>processes</strong>, each with its own memory. Nothing is shared, so if one process needs a value another one has, the value must be sent in a message. This exercise is not about speedup, it is about learning to write message passing code that is correct.</p>
+
+<p>There are three programs:</p>
+<ol>
+  <li><tt>sat</tt>: complete code, provided. You run it and read it.</li>
+  <li><tt>cycle</tt>: you add the message passing. Messages travel around a ring of processes.</li>
+  <li><tt>exchange</tt>: you add the message passing. Neighboring processes trade messages.</li>
+</ol>
+
+<p>A short summary of the MPI calls you need is in <a href="lab7-mpi-reference.html">lab7-mpi-reference.html</a>.</p>
+
+<h2>Setup</h2>
+
+<ol>
+  <li>Log in to a state-capital machine (for example <tt>denver</tt>).</li>
+  <li>Put Open MPI in your path. It is installed, but it is not in the path by default:
+<pre>
+export PATH=/usr/lib64/openmpi/bin:$PATH
+export HWLOC_HIDE_ERRORS=1
+</pre>
+  These are for bash and zsh, and last until you log out. Add them to <tt>~/.bashrc</tt> to keep them. The second line only hides harmless <tt>Ignoring PCI device</tt> warnings.</li>
+  <li>Check it. Both answers should be in <tt>/usr/lib64/openmpi/bin</tt>:
+<pre>
+which mpicc mpirun
+</pre></li>
+  <li>Download <a href="mess.tar">mess.tar</a>, untar it and build it:
+<pre>
+tar xf mess.tar
+cd mess
+make
+</pre></li>
+</ol>
+
+<p><tt>mpicc</tt> is <tt>gcc</tt> with the MPI flags added. <tt>mpirun -np 4 ./prog</tt> starts four copies of <tt>prog</tt> that can talk to each other. Use at most <tt>-np 12</tt> on the state-capital machines; above that you get a "not enough slots" error.</p>
+
+<p>To stop a program that hangs, press <tt>Ctrl-C</tt>. Hanging is the most common way for an MPI program to fail, so expect it.</p>
+
+<h2>Part 1: sat</h2>
+
+<p><tt>sat.c</tt> finds every input of a 20-bit circuit that makes its output 1, by trying all 2<sup>20</sup> inputs. You do not change it.</p>
+
+<ol>
+  <li>Run it with 1, 2, 4 and 8 processes:
+<pre>
+mpirun -np 4 ./sat
+</pre></li>
+  <li>Record the number of solutions each time. It should not depend on the number of processes. Do not report execution times: the program runs for a few milliseconds, and starting it takes far longer than that.</li>
+  <li>Run it several times with 4 processes and look at the order of the output lines.</li>
+  <li>Read <tt>main</tt> in <tt>sat.c</tt>. Find: the calls every MPI program starts and ends with; how a process finds out its rank and the number of processes; which inputs process <tt>id</tt> tests; and where the separate counts become one total.</li>
+</ol>
+
+<h2>Part 2: cycle</h2>
+
+<pre>
+0 --&gt; 1 --&gt; 2 --&gt; ... --&gt; p-1
+^                          |
++--------------------------+
+</pre>
+
+<p><tt>cycle</tt> sends a message around a ring of <tt>p</tt> processes. Process 0 starts it: it sends to process 1 and then receives from process <tt>p-1</tt>. Every other process receives from its left neighbor and sends to its right neighbor. The right neighbor of <tt>p-1</tt> is 0. This is repeated <tt>max_msgs</tt> times.</p>
+
+<p>The program takes the number of messages, the message size in bytes, and optionally <tt>v</tt> for verbose:</p>
+<pre>
+mpirun -np 4 ./cycle 5 100 v
+</pre>
+
+<ol>
+  <li>Run the program you were given. It finishes and looks fine, but it sends nothing: both message loops are missing. A program that finishes has not shown that it works.</li>
+  <li>Write the two loops where the comments are in <tt>cycle.c</tt>, one for process 0 and one for all others. The variables you need are already declared: <tt>message</tt>, <tt>msg_size</tt>, <tt>next_id</tt>, <tt>i</tt>, <tt>status</tt>.</li>
+  <li>Make the data visible. <tt>message</tt> is never filled in, so before process 0 sends message <tt>i</tt>, store something recognizable in <tt>message[0]</tt>, for example <tt>i % 100</tt>. When <tt>v</tt> is set, print one line for every message a process <strong>receives</strong>, with its rank, the message number and the value, and with the word <tt>got</tt> in it.</li>
+  <li>Count the lines. Every one of the <tt>p</tt> processes receives every message once, so there should be <tt>p * max_msgs</tt>, here 20:
+<pre>
+mpirun -np 4 ./cycle 5 100 v | grep -c got
+</pre></li>
+  <li>Test it as described under <a href="#test">Testing</a>. Assume at least 2 processes.</li>
+</ol>
+
+<h2>Part 3: exchange</h2>
+
+<pre>
+0 &lt;--&gt; 1 &lt;--&gt; 2 &lt;--&gt; ... &lt;--&gt; p-1
+</pre>
+
+<p>In <tt>exchange</tt> the processes form a line, and neighbors trade messages in both directions. Process 0 only exchanges with 1. Process <tt>p-1</tt> only exchanges with <tt>p-2</tt>. Every other process exchanges with both its left and its right neighbor. To exchange is to send one message and receive one message. This is repeated <tt>n</tt> times, and the arguments are the same as for <tt>cycle</tt>.</p>
+
+<ol>
+  <li>Before writing code, draw four processes as columns and time going down, and write in each column the sends and receives in the order you intend. Every send needs a receive in the neighbor's column, and no set of processes may all be waiting for each other. Try it with 2, 3 and 4 processes.</li>
+  <li>Write the three loops in <tt>exchange.c</tt>: process 0, process <tt>p-1</tt>, and everyone in between.</li>
+  <li>Make the data visible. Before each send, set <tt>message[0] = id</tt>. After each receive, check that <tt>message[0]</tt> is the rank you expected the message from, and with <tt>v</tt> print a line with the word <tt>got</tt> in it.</li>
+  <li>Count the lines. Each of the <tt>p-1</tt> pairs of neighbors exchanges <tt>2n</tt> messages, so there should be <tt>2 * n * (p-1)</tt>, here 30:
+<pre>
+mpirun -np 4 ./exchange 5 100 v | grep -c got
+</pre></li>
+  <li>Test it as described next. Do not change the send and receive order until it happens to work: be able to say why it cannot hang.</li>
+</ol>
+
+<h2 id="test">Testing</h2>
+
+<p><tt>MPI_Send</tt> is allowed to return before the message has been received, if MPI has room to store it. It usually does for small messages and does not for large ones. Code with a wrong order can therefore work for 100 bytes and hang for 1000000. Test both <tt>cycle</tt> and <tt>exchange</tt> three ways, with 2, 3, 4 and 8 processes:</p>
+
+<ol>
+  <li>With small messages:
+<pre>
+mpirun -np 4 ./exchange 5 100
+</pre></li>
+  <li>With large messages:
+<pre>
+mpirun -np 4 ./exchange 5 1000000
+</pre></li>
+  <li>With <tt>MPI_Ssend</tt>, which has the same arguments as <tt>MPI_Send</tt> but never returns before the receive has started. Correct code still finishes:
+<pre>
+sed -E 's/MPI_Send *\(/MPI_Ssend(/g' exchange.c &gt; exchange_ss.c
+mpicc -O3 -o exchange_ss exchange_ss.c
+mpirun -np 4 ./exchange_ss 5 100
+</pre></li>
+</ol>
+
+<p>A program that takes more than a few seconds is hanging. <tt>timeout 20 mpirun ...</tt> stops it for you.</p>
+
+<h2>When something goes wrong</h2>
+
+<table>
+  <tr><th>You see</th><th>Look for</th></tr>
+  <tr><td><tt>mpicc: command not found</tt></td><td>The <tt>export PATH</tt> line has not been run in this terminal.</td></tr>
+  <tr><td>It hangs</td><td>A receive whose send never comes, or processes all waiting for each other. Print a line before and after each call (with <tt>fflush(stdout)</tt>) and see which one each process is stuck in.</td></tr>
+  <tr><td>It works for 100 bytes and hangs for 1000000</td><td>The order is wrong, and small messages were hiding it.</td></tr>
+  <tr><td><tt>MPI_ERR_RANK: invalid rank</tt></td><td>You sent to or received from a process that does not exist. Check the ends of the ring or line.</td></tr>
+  <tr><td><tt>MPI_ERR_TRUNCATE: message truncated</tt></td><td>The receive has less room than the message has bytes.</td></tr>
+  <tr><td><tt>not enough slots available</tt></td><td>More than 12 processes.</td></tr>
+  <tr><td>Finishes, but the count of <tt>got</tt> lines is wrong</td><td>A loop is missing or runs the wrong number of times.</td></tr>
+</table>
+
+<h2>Optional: more than one machine</h2>
+
+<p>Make a file <tt>host2</tt>. <tt>slots</tt> is the number of processes to run on that machine:</p>
+<pre>
+denver.cs.colostate.edu slots=1
+augusta.cs.colostate.edu slots=1
+</pre>
+<pre>
+mpirun --prefix /usr/lib64/openmpi -np 2 -hostfile host2 ./sat
+</pre>
+<p><tt>--prefix</tt> tells the other machine where Open MPI is. Without it, and without the path in your <tt>.bashrc</tt>, you get <tt>orted: command not found</tt>, because an <tt>export</tt> in your terminal does not reach the other machine. You need to be able to <tt>ssh</tt> to the machines without typing a password; see <a href="https://sna.cs.colostate.edu/user-accounts/">SNA</a>.</p>
+
+<h2>Deliverables</h2>
+<ul>
+  <li><tt>cycle.c</tt> and <tt>exchange.c</tt>.</li>
+  <li>The number of solutions <tt>sat</tt> reports for 1, 2, 4 and 8 processes.</li>
+  <li>For <tt>cycle</tt> and <tt>exchange</tt>: the verbose output for <tt>-np 4</tt> and 2 messages of 100 bytes, and the result (finished or hung) of each of the three tests for 2, 3, 4 and 8 processes.</li>
+  <li>Your drawing from Part 3, step 1 (a photo is fine).</li>
+  <li>Short answers to the questions below.</li>
+</ul>
+<p>Submit everything as a single <tt>.zip</tt> or <tt>.tar</tt> file.</p>
+
+<h2>Questions</h2>
+<ol>
+  <li>In <tt>sat</tt>, which inputs does process <tt>id</tt> test? Why is <tt>MPI_Reduce</tt> needed to get the total, and which process has it afterwards?</li>
+  <li>Why does the order of <tt>sat</tt>'s output lines change from run to run?</li>
+  <li>What order of sends and receives did you choose in <tt>cycle</tt>? Why does one process have to be different?</li>
+  <li>What order did you choose in <tt>exchange</tt>, for the first, the last and the middle processes? Why can it not hang?</li>
+  <li>How do you know the messages were sent and received, and by the right processes?</li>
+  <li>Suppose every process in <tt>exchange</tt> sends before it receives. What happens with 100 bytes, with 1000000 bytes, and with <tt>MPI_Ssend</tt>? Why are they different?</li>
+</ol>
+
+<h2>Resources</h2>
+<ul>
+  <li><a href="lab7-mpi-reference.html">MPI reference for this lab</a></li>
+  <li><a href="https://mpitutorial.com/tutorials/">MPI Tutorial</a></li>
+  <li><a href="https://www.open-mpi.org/doc/v4.1/">Open MPI 4.1 manual pages</a></li>
+</ul>
+
+</body>
+</html>

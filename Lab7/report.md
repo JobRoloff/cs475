@@ -1,0 +1,9 @@
+## Questions
+
+1. In sat.c, process id test every "p" number of inputs up until the MAXARG-1 value. Because each process has its own allocation of memory, MPI communicates values to be updated between the processes using the MPI_reduce() method. This is needed for our program to ensure each process's output variable is taken into account for our final program output. The root rank process holds the final output in its varibled we've called "global_solutions"
+
+2. MPI processes execute async when using stdout
+3. In cycle.c, only the first process sends and then recieves. All other processes first recieves and then sends. Having the 0 rank (the root) process send first inits that token into the rink while every downstream rank is already waiting on MPI_Recv, guranteeing deadlock-free progress regardless of message size.
+4. In exchange.c, processes are referenced by their rank value (zero indexed). Even ranks send before recieving, and odd ranks recieve before sending. This creates a situation where processes gurantees an adjacent rank is available rather than allowing for hangs to occur.
+5. You can tell a message was sent and received properly by checking who sent it (message[0] matches the expected neighbor rank), how much arrived (the expected byte count), and that it completed (no hang under large messages or MPI_Ssend, plus the exact 2 * n * (p - 1) got count).
+6. For small messages, MPI often uses the eager protocol, copying data into an internal buffer so MPI_Send can return before a matching MPI_Recv starts. For large messages, MPI uses the rendezvous protocol, waiting until the receiving rank posts a receive before transferring data directly—so if all ranks send large messages first, they deadlock. MPI_Ssend uses synchronous rendezvous semantics even for small messages, refusing to return until the receiver has started receiving.
