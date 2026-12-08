@@ -1,6 +1,8 @@
 /*
  * jacobi.c
  * 
+ * TL;DR: a kernel that smooths array values by computing the average value of an array element and its neighbors
+ * 
  * this program takes a size of data along with number of iterations
  * The program inits 2 arrays: prev and curr.
  * Both are as big as the input size

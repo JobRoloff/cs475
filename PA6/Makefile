@@ -1,15 +1,29 @@
-OBJS = timer.o
-H_FILE = timer.h
+CC       = gcc
+MPICC    = /usr/lib64/openmpi/bin/mpicc
+CFLAGS   = -O3
+OMPFLAGS = -fopenmp
+MATHFLAG = -lm
 
-EXEC = jac
+OBJS    = timer.o
+H_FILE  = timer.h
+TARGETS = jac jacOMP jacMPI
 
-all: $(EXEC)
+all: $(TARGETS)
+
+timer.o: timer.c $(H_FILE)
+	$(CC) $(CFLAGS) -c timer.c -o $@
 
 jac: jac.c $(OBJS) $(H_FILE)
-	gcc -O3 -o $@ jac.c $(OBJS) $(MATHFLAG)
+	$(CC) $(CFLAGS) -o $@ jac.c $(OBJS) $(MATHFLAG)
+
+jacOMP: jacOMP.c $(OBJS) $(H_FILE)
+	$(CC) $(CFLAGS) $(OMPFLAGS) -o $@ jacOMP.c $(OBJS) $(MATHFLAG)
+
+jacMPI: jacMPI.c $(OBJS) $(H_FILE)
+	$(MPICC) $(CFLAGS) -o $@ jacMPI.c $(OBJS) $(MATHFLAG)
 
 clean:
-	rm -f $(EXEC)
+	rm -f $(TARGETS) $(OBJS) PA6.tar
 
 tar:
 	tar cvf PA6.tar Makefile jacOMP.c jacMPI.c report.pdf
