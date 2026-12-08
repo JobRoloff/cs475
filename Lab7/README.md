@@ -5,6 +5,8 @@ export PATH=/usr/lib64/openmpi/bin:$PATH
 export HWLOC_HIDE_ERRORS=1
 
 which mpicc mpirun
+# the following is for running multiple processes on a multiple machines
+export HWLOC_HIDE_ERRORS=1
 
 cd mess
 
